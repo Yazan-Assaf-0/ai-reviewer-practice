@@ -21,5 +21,3 @@ export function calculateTotal(type: InspectionType): number {
 export function formatPrice(amount: number): string {
   return `${amount} JD`;
 }
-
-const wrongType: number = 'fifty';
