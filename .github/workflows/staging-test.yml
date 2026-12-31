@@ -24,7 +24,10 @@ jobs:
       - name: Remove old results after a new push
         if: ${{ github.event.action == 'synchronize' }}
         run: |
-          for label in $(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name | select(startswith("staging-"))'); do
+          # If GitHub cannot be reached, this stops here and the check stays red. Otherwise an old
+          # staging-passed could stay and count for the new code.
+          old=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name | select(startswith("staging-"))')
+          for label in $old; do
             gh api --silent -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/$label"
             echo "Removed $label"
           done

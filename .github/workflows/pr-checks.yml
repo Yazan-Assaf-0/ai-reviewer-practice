@@ -181,6 +181,8 @@ jobs:
           spent=$(curl -s --max-time 20 -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" https://openrouter.ai/api/v1/key | jq -r '.data.usage // "?"' || true)
           echo "${turns:-?} requests, ${seconds:-?} seconds, \$${spent:-?} ever spent with this key" | tee "$out/usage.txt"
           printf '## AI review\n\nModel: `%s`\n\nUsed: %s\n\n' "$MODEL" "$(cat "$out/usage.txt")" >> "$GITHUB_STEP_SUMMARY"
+          # A second copy, in case the comment cannot be posted.
+          cat "$out/review.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post the review as a comment
         if: ${{ !cancelled() }}
@@ -188,6 +190,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # Tries three times, so one network timeout does not stop the pull request.
+          retry() {
+            for try in 1 2 3; do
+              if output=$("$@"); then echo "$output"; return 0; fi
+              sleep 10
+            done
+            return 1
+          }
           review="$RUNNER_TEMP/review/review.md"
           comment="$RUNNER_TEMP/review/comment.md"
           {
@@ -204,12 +214,13 @@ jobs:
           } > "$comment"
 
           # Update the earlier AI comment if there is one, so the PR keeps a single review.
-          old=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- ai-review -->"))) | .id' | head -n 1)
+          found=$(retry gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- ai-review -->"))) | .id')
+          old=$(head -n 1 <<< "$found")
           if [ -n "$old" ]; then
-            gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@"$comment"
+            retry gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@"$comment"
           else
-            gh pr comment "$PR" --body-file "$comment"
+            retry gh pr comment "$PR" --body-file "$comment"
           fi
 
       # Fail safe: only an exact "VERDICT: PASSES" on the last line makes this check green.
@@ -288,9 +299,18 @@ jobs:
           COMMIT: ${{ github.event.pull_request.head.sha }}
           SITE: ${{ steps.deploy.outputs.page_url }}
         run: |
+          # Tries three times, so one network timeout does not stop the pull request.
+          retry() {
+            for try in 1 2 3; do
+              if output=$("$@"); then echo "$output"; return 0; fi
+              sleep 10
+            done
+            return 1
+          }
           comment="$RUNNER_TEMP/comment.md"
+          body=$(retry gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
           # The part of the description between "## How to test on staging" and the next "## ".
-          steps=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body | tr -d '\r' \
+          steps=$(tr -d '\r' <<< "$body" \
             | awk '/^## / {show = ($0 ~ /^## How to test on staging/); next} show')
           {
             echo "<!-- staging -->"
@@ -311,10 +331,11 @@ jobs:
             echo "<sub>Built from commit ${COMMIT:0:7}. A new push removes both labels, because new code needs a new test.</sub>"
           } > "$comment"
 
-          old=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- staging -->"))) | .id' | head -n 1)
+          found=$(retry gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- staging -->"))) | .id')
+          old=$(head -n 1 <<< "$found")
           if [ -n "$old" ]; then
-            gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@"$comment"
+            retry gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@"$comment"
           else
-            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$comment"
+            retry gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$comment"
           fi
