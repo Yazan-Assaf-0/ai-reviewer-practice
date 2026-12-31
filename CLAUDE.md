@@ -30,6 +30,16 @@ practice; no real company's code.
 - `src/payments/` is the sensitive area: changes there need the code owner's approval.
 - No `console.log` left in the code.
 
+- This repo is public: no real people's names or company names in files, commits or pull requests. The
+  license credit in `.claude/agents/reviewer.md` stays.
+
+## The AI files
+- `.claude/agents/reviewer.md`: how the AI Reviewer reviews a pull request and gives its verdict.
+- `.claude/skills/review-checklist/SKILL.md`: the house rules it checks. New rules go here.
+- `.claude/skills/open-pull-request/SKILL.md`: use it to open every pull request. It opens one only
+  after the developer approves the text.
+- `.github/pull_request_template.md`: the same five sections, for pull requests opened by hand.
+
 ## Commands
 - `npm run dev`: run the page locally
 - `npm run check`: lint, type check, build and tests, in that order
