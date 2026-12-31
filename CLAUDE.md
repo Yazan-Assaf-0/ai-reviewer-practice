@@ -40,6 +40,13 @@ practice; no real company's code.
   after the developer approves the text.
 - `.github/pull_request_template.md`: the same five sections, for pull requests opened by hand.
 
+## What happens to a pull request
+1. `Tests`: lint, type check, build and unit tests.
+2. `AI review`: runs after the tests pass and posts one comment with a verdict.
+3. `Deploy staging`: puts main plus the change at `/staging/` and posts the link and the test steps.
+4. `Staging test`: a person tries it, then adds the label `staging-passed` or `staging-failed`. A new
+   push removes both labels.
+
 ## Commands
 - `npm run dev`: run the page locally
 - `npm run check`: lint, type check, build and tests, in that order

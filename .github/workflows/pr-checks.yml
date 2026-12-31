@@ -181,6 +181,8 @@ jobs:
           spent=$(curl -s --max-time 20 -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" https://openrouter.ai/api/v1/key | jq -r '.data.usage // "?"' || true)
           echo "${turns:-?} requests, ${seconds:-?} seconds, \$${spent:-?} ever spent with this key" | tee "$out/usage.txt"
           printf '## AI review\n\nModel: `%s`\n\nUsed: %s\n\n' "$MODEL" "$(cat "$out/usage.txt")" >> "$GITHUB_STEP_SUMMARY"
+          # A second copy, in case the comment cannot be posted.
+          cat "$out/review.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post the review as a comment
         if: ${{ !cancelled() }}
@@ -188,6 +190,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # Tries three times, so one network timeout does not stop the pull request.
+          retry() {
+            for try in 1 2 3; do
+              if output=$("$@"); then echo "$output"; return 0; fi
+              sleep 10
+            done
+            return 1
+          }
           review="$RUNNER_TEMP/review/review.md"
           comment="$RUNNER_TEMP/review/comment.md"
           {
@@ -204,12 +214,13 @@ jobs:
           } > "$comment"
 
           # Update the earlier AI comment if there is one, so the PR keeps a single review.
-          old=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- ai-review -->"))) | .id' | head -n 1)
+          found=$(retry gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- ai-review -->"))) | .id')
+          old=$(head -n 1 <<< "$found")
           if [ -n "$old" ]; then
-            gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@"$comment"
+            retry gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@"$comment"
           else
-            gh pr comment "$PR" --body-file "$comment"
+            retry gh pr comment "$PR" --body-file "$comment"
           fi
 
       # Fail safe: only an exact "VERDICT: PASSES" on the last line makes this check green.
@@ -220,3 +231,111 @@ jobs:
           echo "Last line of the review: ${verdict:-(no review)}"
           echo "**Result:** ${verdict:-no verdict}" >> "$GITHUB_STEP_SUMMARY"
           [ "$verdict" = "VERDICT: PASSES" ]
+
+  # Building runs the pull request's code, so this job gets no permission to publish or comment.
+  build-staging:
+    name: Build staging
+    needs: [tests, ai-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      REPO: ${{ github.event.repository.name }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # the trial merge and its parents
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      # Every deploy replaces the whole site, so both versions are built each time.
+      - name: Build main (the live page) and the change (the staging page)
+        run: |
+          git worktree add ../main HEAD^1
+          (cd ../main && npm ci && npm run build -- --base "/$REPO/")
+          npm ci
+          npm run build -- --base "/$REPO/staging/"
+          mkdir ../site
+          cp -r ../main/dist/. ../site/
+          cp -r dist ../site/staging
+          # A bar at the top, so the tester knows which pull request this is.
+          bar="<p style=\"margin:0 0 1rem;padding:.5rem;background:#ffe08a;text-align:center\">Staging: pull request #$PR</p>"
+          sed -i "s|<body>|<body>$bar|" ../site/staging/index.html
+          grep -q "pull request #$PR" ../site/staging/index.html
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ../site
+
+  deploy-staging:
+    name: Deploy staging
+    needs: build-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One deploy at a time for the whole site.
+    concurrency:
+      group: pages
+    permissions:
+      pages: write
+      id-token: write # GitHub Pages uses this to check who is deploying
+      pull-requests: write # to post the staging comment
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}staging/
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+      - name: Post the staging link and the test steps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+          SITE: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          # Tries three times, so one network timeout does not stop the pull request.
+          retry() {
+            for try in 1 2 3; do
+              if output=$("$@"); then echo "$output"; return 0; fi
+              sleep 10
+            done
+            return 1
+          }
+          comment="$RUNNER_TEMP/comment.md"
+          body=$(retry gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+          # The part of the description between "## How to test on staging" and the next "## ".
+          steps=$(tr -d '\r' <<< "$body" \
+            | awk '/^## / {show = ($0 ~ /^## How to test on staging/); next} show')
+          {
+            echo "<!-- staging -->"
+            echo "## Ready to test on staging"
+            echo ""
+            # The commit in the link makes the browser load the new version, not a saved old one.
+            echo "**[Open the staging site](${SITE}staging/?v=${COMMIT:0:7})**. The yellow bar at the top must say **pull request #$PR**: staging shows one pull request at a time."
+            echo ""
+            echo "### Test steps"
+            echo ""
+            echo "${steps:-The description has no test steps. Ask the developer to add them.}"
+            echo ""
+            echo "### When you are done"
+            echo ""
+            echo "- Everything works: add the label \`staging-passed\`."
+            echo "- Something is wrong: add the label \`staging-failed\` and write a comment that says what happened."
+            echo ""
+            echo "<sub>Built from commit ${COMMIT:0:7}. A new push removes both labels, because new code needs a new test.</sub>"
+          } > "$comment"
+
+          found=$(retry gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- staging -->"))) | .id')
+          old=$(head -n 1 <<< "$found")
+          if [ -n "$old" ]; then
+            retry gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$old" -F body=@"$comment"
+          else
+            retry gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$comment"
+          fi
