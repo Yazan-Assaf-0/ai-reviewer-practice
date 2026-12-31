@@ -1,3 +1,11 @@
 # Private planning notes: these stay on the laptop
 PLAN.md
 drafts/
+
+# Downloaded packages and the built app: recreated by npm
+node_modules/
+dist/
+
+# Secrets and personal settings
+.env*
+.claude/settings.local.json

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Book a car inspection</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Book a car inspection</h1>
+
+      <form>
+        <fieldset id="inspection-options">
+          <legend>Choose an inspection type</legend>
+        </fieldset>
+      </form>
+
+      <section aria-labelledby="summary-title" aria-live="polite">
+        <h2 id="summary-title">Your booking</h2>
+        <dl>
+          <dt>Inspection</dt>
+          <dd id="summary-inspection">Not chosen yet</dd>
+          <dt>Price</dt>
+          <dd id="summary-price">–</dd>
+          <dt class="total">Total</dt>
+          <dd class="total" id="summary-total">–</dd>
+        </dl>
+      </section>
+
+      <p class="note">This is a practice page. The prices are made up and nothing is really booked.</p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
