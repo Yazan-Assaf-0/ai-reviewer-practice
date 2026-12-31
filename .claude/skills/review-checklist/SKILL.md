@@ -20,7 +20,10 @@ serious a failure is.
   files, `.skip`, `.todo`, `.only`, commented-out tests, and expected values that were loosened. A
   test whose expected value changed passes this rule only when the new value is the stated purpose of
   the pull request.
-- **New logic comes with a test. Important.**
+- **New logic comes with a test. Important.** Logic is code that calculates or decides something, and
+  it belongs in files such as `src/pricing/` and `src/payments/`. `src/main.ts` only connects the page
+  to that logic and is checked by hand on staging, so it needs no test. A calculation inside
+  `src/main.ts` fails this rule: it should move to a tested file.
 
 ## 3. Secrets
 
