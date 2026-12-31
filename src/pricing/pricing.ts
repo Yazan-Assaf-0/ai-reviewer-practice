@@ -2,7 +2,7 @@
 export const inspections = {
   diagnostic: { label: 'Computer diagnostic', price: 25 },
   mechanical: { label: 'Mechanical', price: 40 },
-  comprehensive: { label: 'Comprehensive', price: 50 },
+  comprehensive: { label: 'Comprehensive', price: 45 },
 } as const;
 
 export type InspectionType = keyof typeof inspections;
@@ -21,3 +21,5 @@ export function calculateTotal(type: InspectionType): number {
 export function formatPrice(amount: number): string {
   return `${amount} JD`;
 }
+
+const wrongType: number = 'fifty';
