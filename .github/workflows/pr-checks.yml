@@ -144,7 +144,8 @@ jobs:
           } > "$RUNNER_TEMP/review/prompt.md"
 
       # Every model setting points to the free model, so nothing can ask for a paid one.
-      # The AI can only read files. It gets no GitHub token and none of the PR's own Claude settings.
+      # The AI can only read files, and it gets no GitHub token. "--safe-mode" ignores any CLAUDE.md,
+      # skill, hook or setting in the pull request, so they cannot give the AI instructions.
       - name: Run the AI review
         env:
           ANTHROPIC_BASE_URL: https://openrouter.ai/api
@@ -162,7 +163,7 @@ jobs:
             *) echo "::error::$MODEL is not a free model"; exit 1 ;;
           esac
           out="$RUNNER_TEMP/review"
-          claude -p --max-turns 15 --setting-sources user --tools "Read,Grep,Glob" \
+          claude -p --safe-mode --max-turns 15 --setting-sources user --tools "Read,Grep,Glob" \
             --append-system-prompt "$(cat "$out/instructions.md")" \
             --output-format json < "$out/prompt.md" > "$out/result.json" \
             || echo "::warning::The AI run ended with an error"
@@ -174,14 +175,12 @@ jobs:
             : > "$out/review.md"
             echo "::error::The review contained a secret, so it was thrown away"
           fi
-          {
-            echo "## AI review"
-            echo ""
-            echo "| Model | Requests (turns) | Seconds | Money spent with this key, ever |"
-            echo "|---|---|---|---|"
-            spent=$(curl -s --max-time 20 -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" https://openrouter.ai/api/v1/key | jq -r '.data.usage // "unknown"' || echo unknown)
-            jq -r --arg m "$MODEL" --arg s "$spent" '"| \($m) | \(.num_turns // "?") | \((.duration_ms // 0) / 1000 | round) | $\($s) |"' "$out/result.json" || true
-          } >> "$GITHUB_STEP_SUMMARY"
+          # How much this run used. Unknown values show as "?".
+          turns=$(jq -r '.num_turns // "?"' "$out/result.json" || true)
+          seconds=$(jq -r '(.duration_ms // 0) / 1000 | round' "$out/result.json" || true)
+          spent=$(curl -s --max-time 20 -H "Authorization: Bearer $ANTHROPIC_AUTH_TOKEN" https://openrouter.ai/api/v1/key | jq -r '.data.usage // "?"' || true)
+          echo "${turns:-?} requests, ${seconds:-?} seconds, \$${spent:-?} ever spent with this key" | tee "$out/usage.txt"
+          printf '## AI review\n\nModel: `%s`\n\nUsed: %s\n\n' "$MODEL" "$(cat "$out/usage.txt")" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post the review as a comment
         if: ${{ !cancelled() }}
@@ -201,7 +200,7 @@ jobs:
               echo "The AI review could not finish, so this check is red. Run the job again to retry."
             fi
             echo ""
-            echo "<sub>Model: \`$MODEL\` · [Details of this run]($RUN_URL)</sub>"
+            echo "<sub>Model: \`$MODEL\` · $(cat "$RUNNER_TEMP/review/usage.txt" || true) · [Details of this run]($RUN_URL)</sub>"
           } > "$comment"
 
           # Update the earlier AI comment if there is one, so the PR keeps a single review.
