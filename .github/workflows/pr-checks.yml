@@ -1,0 +1,85 @@
+# Runs on every pull request. GitHub checks out a trial merge of the PR into main,
+# so these checks test "main + the change".
+name: PR checks
+
+on:
+  pull_request:
+
+# A newer push to the same PR cancels the older run.
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# No permissions by default; each job asks for the little it needs.
+permissions: {}
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install packages
+        id: install
+        run: npm ci
+
+      # Each check runs even if an earlier one failed, so one run shows every problem.
+      - name: Lint
+        id: lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+
+      - name: Type check
+        id: typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck
+
+      - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+
+      - name: Unit tests
+        id: test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+
+      - name: Write the summary table
+        if: ${{ !cancelled() }}
+        env:
+          INSTALL: ${{ steps.install.outcome }}
+          LINT: ${{ steps.lint.outcome }}
+          TYPECHECK: ${{ steps.typecheck.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          TEST: ${{ steps.test.outcome }}
+        run: |
+          row() {
+            case "$2" in
+              success) result="✅ Passed" ;;
+              failure) result="❌ Failed" ;;
+              *) result="⚪ Did not run" ;;
+            esac
+            echo "| $1 | $result | \`$3\` |"
+          }
+          {
+            echo "## Test results"
+            echo ""
+            echo "| Check | Result | Run it on your computer |"
+            echo "|---|---|---|"
+            row "Install packages" "$INSTALL" "npm ci"
+            row "Lint" "$LINT" "npm run lint"
+            row "Type check" "$TYPECHECK" "npm run typecheck"
+            row "Build" "$BUILD" "npm run build"
+            row "Unit tests" "$TEST" "npm test"
+          } >> "$GITHUB_STEP_SUMMARY"
