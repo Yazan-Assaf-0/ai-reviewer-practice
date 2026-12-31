@@ -1,0 +1,43 @@
+# The tester's result. A person tries the change on staging, then adds a label:
+#   staging-passed -> this check is green
+#   staging-failed, or no label yet -> this check is red
+name: Staging test
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  staging-test:
+    name: Staging test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # to remove old labels
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      # "synchronize" means new code was pushed: the old result no longer counts.
+      - name: Remove old results after a new push
+        if: ${{ github.event.action == 'synchronize' }}
+        run: |
+          for label in $(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name | select(startswith("staging-"))'); do
+            gh api --silent -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/$label"
+            echo "Removed $label"
+          done
+
+      - name: Read the labels
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name')
+          if grep -qx "staging-failed" <<< "$labels"; then
+            result="❌ The tester found a problem (label: staging-failed)."
+          elif grep -qx "staging-passed" <<< "$labels"; then
+            result="✅ The tester says it works (label: staging-passed)."
+          else
+            result="❌ Not tested yet. Try the change on staging, then add the label staging-passed or staging-failed."
+          fi
+          echo "$result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$result" == ✅* ]]
