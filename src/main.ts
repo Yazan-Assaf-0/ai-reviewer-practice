@@ -15,8 +15,15 @@ function getElement(id: string): HTMLElement {
   return element;
 }
 
+const couponInput = document.createElement('input');
+couponInput.placeholder = 'Coupon code';
+couponInput.setAttribute('aria-label', 'Coupon code');
+
+let selected: InspectionType | undefined;
+
 function showSummary(type: InspectionType): void {
-  const summary = buildPaymentSummary(type);
+  selected = type;
+  const summary = buildPaymentSummary(type, couponInput.value.trim());
   getElement('summary-inspection').textContent = summary.inspection;
   getElement('summary-price').textContent = formatPrice(summary.price);
   getElement('summary-total').textContent = formatPrice(summary.total);
@@ -44,3 +51,9 @@ function createOption(type: InspectionType): HTMLLabelElement {
 }
 
 getElement('inspection-options').append(...inspectionTypes.map(createOption));
+getElement('inspection-options').append(couponInput);
+couponInput.addEventListener('input', () => {
+  if (selected) {
+    showSummary(selected);
+  }
+});

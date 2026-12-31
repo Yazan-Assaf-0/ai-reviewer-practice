@@ -21,3 +21,13 @@ export function calculateTotal(type: InspectionType): number {
 export function formatPrice(amount: number): string {
   return `${amount} JD`;
 }
+
+/** Coupon codes and the amount they take off the total, in JD. */
+const coupons: Record<string, number> = {
+  WELCOME10: 10,
+  FRIEND30: 30,
+};
+
+export function applyCoupon(total: number, code: string): number {
+  return total - (coupons[code] ?? 0);
+}
